@@ -161,7 +161,8 @@ def parse_card(card) -> Optional[PurchaseOrderResult]:
         attributaire=None if infructueux else attributaire,
         montant_ttc=None if infructueux else montant,
         infructueux=infructueux,
-        url=build_url(reference=reference or "", page_size=10),
+        url=build_url(reference=reference or "", page_size=10,
+                      published_from=date_pub or "", published_to=date_pub or ""),
     )
 
 

@@ -120,7 +120,10 @@ def write_report(flagged: pd.DataFrame, pairs: pd.DataFrame, folder: Path,
              "officer. `YEARLY_CEILING_EXCEEDED` applies that rule using the portal's own "
              "type of work. `SPLIT_SUSPECTED` is a looser lead: buyer + supplier + year. "
              "A partial date range undercounts yearly totals, so a buyer can be over the "
-             "ceiling without showing up here.")
+             "ceiling without showing up here. Some public bodies, such as public companies "
+             "and some public establishments (ONDA, for example), buy under their own "
+             "purchasing rules with different ceilings; for them `ABOVE_CEILING` and "
+             "`YEARLY_CEILING_EXCEEDED` may not apply.")
     path = folder / "report.md"
     path.write_text("\n".join(L), encoding="utf-8")
     return path
