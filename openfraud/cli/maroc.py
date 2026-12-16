@@ -1,9 +1,9 @@
 """
 openfraud-maroc - fetch Moroccan purchase-order results and flag risks.
 
-    openfraud-maroc fetch   --pages 40 --out data/maroc_bdc.parquet
+    openfraud-maroc fetch   --since 2026-11-01 --until 2026-11-30
     openfraud-maroc analyze data/maroc_bdc.parquet --report reports/maroc
-    openfraud-maroc run     --pages 40            (fetch, then analyze)
+    openfraud-maroc run     --since 2026-01-01   (fetch, then analyze)
 """
 
 from __future__ import annotations
@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from openfraud.procurement.redflags import RULES, flag_orders, rank_pairs, summary
+from openfraud.procurement.redflags import (RULES, flag_orders, rank_ceiling, rank_pairs,
+                                           summary)
 from openfraud.sources.maroc_bdc import PortalClosedError, fetch_dataframe
 
 
@@ -28,20 +29,23 @@ def _date(x) -> str:
 
 
 def cmd_fetch(args) -> pd.DataFrame:
-    def progress(n, last, found):
-        print(f"  page {n}/{last}: {found} results", file=sys.stderr)
+    def progress(search, n, last, found):
+        what = f"type {search['nature']}" if search.get("nature") else "all"
+        if found or n == 1:
+            print(f"  {what}: page {n}/{last}, {found} results", file=sys.stderr)
 
     search = {}
-    if args.since:
-        search["published_from"] = datetime.strptime(args.since, "%Y-%m-%d").strftime("%d/%m/%Y")
-    if args.until:
-        search["published_to"] = datetime.strptime(args.until, "%Y-%m-%d").strftime("%d/%m/%Y")
+    for name, value in (("published_from", args.since), ("published_to", args.until)):
+        if value:
+            datetime.strptime(value, "%Y-%m-%d")  # validate
+            search[name] = value
     if args.keyword:
         search["keyword"] = args.keyword
     print("Fetching purchase-order results from marchespublics.gov.ma ...", file=sys.stderr)
     try:
-        df = fetch_dataframe(max_pages=args.pages, cache_dir=args.cache,
-                             delay=args.delay, progress=progress, **search)
+        df = fetch_dataframe(max_pages=args.pages, by_nature=not args.all_types_at_once,
+                             cache_dir=args.cache, delay=args.delay, progress=progress,
+                             **search)
     except PortalClosedError as e:
         sys.exit(f"Stopped: {e}")
     out = Path(args.out)
@@ -53,12 +57,13 @@ def cmd_fetch(args) -> pd.DataFrame:
 
 
 def write_report(flagged: pd.DataFrame, pairs: pd.DataFrame, folder: Path,
-                 source: str, top: int = 25) -> Path:
+                 source: str, top: int = 25, ceiling: pd.DataFrame | None = None) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     s = summary(flagged)
 
     cols = ["reference", "date_publication", "acheteur", "attributaire", "montant_ttc",
-            "nombre_devis", "objet", "flags", "score", "url"]
+            "nombre_devis", "objet", "nature", "flags", "score", "url"]
+    cols = [c for c in cols if c in flagged.columns]
     orders = flagged[flagged["flags"].map(len) > 0][cols].copy()
     orders["flags"] = orders["flags"].map(", ".join)
     orders = orders.sort_values(["score", "montant_ttc"], ascending=False)
@@ -84,6 +89,19 @@ def write_report(flagged: pd.DataFrame, pairs: pd.DataFrame, folder: Path,
     for code, rule in RULES.items():
         L.append(f"| `{code}` | {rule.severity} | {s['flag_counts'][code]} | {rule.meaning} |")
     L.append("")
+    if ceiling is not None and len(ceiling):
+        ceiling.to_csv(folder / "yearly_ceiling.csv", index=False, encoding="utf-8-sig")
+        L.append(f"## Over the yearly ceiling: top {min(top, len(ceiling))} of {len(ceiling)}\n")
+        L.append("Purchase orders by one buyer, for one type of work, in one year, adding up "
+                 "to more than 500,000 MAD TTC. Article 91 caps this total; above it a "
+                 "formal tender is expected. The buyer shown on the portal is not always "
+                 "the authorising officer the law counts by, so check before concluding.\n")
+        L.append("| # | Buyer | Type of work | Year | Orders | Suppliers | Total TTC |")
+        L.append("|---:|---|---|---:|---:|---:|---:|")
+        for i, r in ceiling.head(top).iterrows():
+            L.append(f"| {i + 1} | {r['acheteur']} | {r['nature']} | {int(r['annee'])} | "
+                     f"{r['commandes']} | {r['fournisseurs']} | {_mad(r['total_ttc'])} |")
+        L.append("")
     L.append(f"## Top {min(top, len(pairs))} buyer + supplier pairs\n")
     L.append("Score = sum of the flags' points (capped at 100). Sorted by score, then amount.\n")
     L.append("| # | Buyer | Supplier | Orders | Total TTC | 1 quote | Flags | Score |")
@@ -94,12 +112,15 @@ def write_report(flagged: pd.DataFrame, pairs: pd.DataFrame, folder: Path,
     L.append("")
     L.append("## Files\n")
     L.append("- `flagged_orders.csv`: every flagged order, with its portal link")
-    L.append("- `buyer_supplier_pairs.csv`: every buyer + supplier pair with totals and flags\n")
+    L.append("- `buyer_supplier_pairs.csv`: every buyer + supplier pair with totals and flags")
+    L.append("- `yearly_ceiling.csv`: buyer + type of work + year totals over 500,000 MAD\n")
     L.append("## Rules used\n")
     L.append("Décret n° 2-22-431 (8 March 2023), article 91: purchase orders are allowed up to "
              "500,000 MAD TTC per budget year, per type of work or supply, per authorising "
-             "officer. The data does not say what *type* of work each order is, so "
-             "`SPLIT_SUSPECTED` groups by buyer + supplier + year instead. Read it as a lead.")
+             "officer. `YEARLY_CEILING_EXCEEDED` applies that rule using the portal's own "
+             "type of work. `SPLIT_SUSPECTED` is a looser lead: buyer + supplier + year. "
+             "A partial date range undercounts yearly totals, so a buyer can be over the "
+             "ceiling without showing up here.")
     path = folder / "report.md"
     path.write_text("\n".join(L), encoding="utf-8")
     return path
@@ -113,7 +134,8 @@ def cmd_analyze(args, df: pd.DataFrame | None = None) -> None:
         source += f" ({p.name})"
     flagged = flag_orders(df, ceiling=args.ceiling)
     pairs = rank_pairs(flagged)
-    path = write_report(flagged, pairs, Path(args.report), source, top=args.top)
+    over = rank_ceiling(flagged, ceiling=args.ceiling)
+    path = write_report(flagged, pairs, Path(args.report), source, top=args.top, ceiling=over)
     s = summary(flagged)
     print(f"{s['awarded']} awarded orders, {_mad(s['total_ttc'])}.")
     for code, n in s["flag_counts"].items():
@@ -128,7 +150,11 @@ def main(argv=None) -> None:
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     def fetch_args(p):
-        p.add_argument("--pages", type=int, default=20, help="pages to read, 0 = all (50 per page)")
+        p.add_argument("--pages", type=int, default=0,
+                       help="max pages per search (50 results each), 0 = all")
+        p.add_argument("--all-types-at-once", action="store_true",
+                       help="one search for everything: faster, but orders get no type of "
+                            "work, so the yearly ceiling check is skipped")
         p.add_argument("--since", help="published from, YYYY-MM-DD")
         p.add_argument("--until", help="published until, YYYY-MM-DD")
         p.add_argument("--keyword", default="")

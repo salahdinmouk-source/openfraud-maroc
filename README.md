@@ -8,12 +8,17 @@
 
 ```bash
 pip install -e .
-openfraud-maroc run --pages 40            # fetch 40 pages (50 results each), then analyse
-openfraud-maroc fetch --since 2026-01-01 --pages 0   # every result published since 1 Jan
-openfraud-maroc analyze data/maroc_bdc.parquet --report reports/maroc
+openfraud-maroc run --since 2026-11-01 --until 2026-11-30   # one month: fetch, then analyse
+openfraud-maroc fetch --since 2026-01-01 --out data/maroc_2026.parquet
+openfraud-maroc analyze data/maroc_2026.parquet --report reports/maroc-2026
 ```
 
-The report lands in `reports/maroc/`: `report.md` (summary and top pairs), `flagged_orders.csv` (each flagged order with its portal link) and `buyer_supplier_pairs.csv`.
+Dates are the date each result was published. By default the tool fetches the portal's 340 **types of work or supply** one at a time, so every order carries its type. The legal ceiling is counted per type. This costs one extra request per type: about 600 requests for one month, around 30 minutes. `--all-types-at-once` is faster but skips the yearly-ceiling check.
+
+The report lands in `reports/maroc/`:
+- `report.md`: summary, buyers over the yearly ceiling, top buyer/supplier pairs
+- `flagged_orders.csv`: each flagged order with a link to it on the portal
+- `buyer_supplier_pairs.csv` and `yearly_ceiling.csv`
 
 ### What gets flagged
 
@@ -22,6 +27,7 @@ The rules follow Décret n° 2-22-431 of 8 March 2023. Article 91 allows purchas
 | Flag | Level | Meaning |
 |---|---|---|
 | `ABOVE_CEILING` | High | One order above 500,000 MAD TTC |
+| `YEARLY_CEILING_EXCEEDED` | High | Same buyer, same type of work, same year: orders add up to more than 500,000 MAD |
 | `SPLIT_SUSPECTED` | High | Same buyer and supplier, several orders in one year, each under the ceiling, together over it |
 | `DOMINANT_SUPPLIER` | Medium | One supplier gets at least half of a buyer's purchase-order spending (5+ orders) |
 | `NEAR_CEILING` | Medium | Order between 450,000 and 500,000 MAD |
@@ -30,12 +36,13 @@ The rules follow Décret n° 2-22-431 of 8 March 2023. Article 91 allows purchas
 | `BENFORD_DEVIATION` | Low | A buyer's amounts (50+ orders) stray from Benford's law |
 | `ROUND_AMOUNT` | Low | Total TTC is a round multiple of 10,000 MAD |
 
-**A red flag is a reason to look closer, never proof of fraud.** Published results leave out the context (urgency, a sole supplier, a framework agreement) that often explains a flag. The portal does not label each order's *type of work*, so `SPLIT_SUSPECTED` groups by buyer + supplier + year. Treat it as a lead to check.
+**A red flag is a reason to look closer, never proof of fraud.** Published results leave out the context (urgency, a sole supplier, a framework agreement) that often explains a flag. The buyer named on the portal is not always the authorising officer (*ordonnateur*) the law counts by. A date range shorter than a year undercounts yearly totals.
 
 ### Notes on the portal
 
 - It is open **07:30 to midnight, Morocco time**. Outside those hours it answers 503 and the tool stops with a clear message.
-- The fetcher waits 2 seconds between pages (`--delay`) and caches every page in `data/raw/maroc_bdc/`, so a re-run only downloads what is new.
+- The fetcher waits 2 seconds between pages (`--delay`) and caches every page in `data/raw/maroc_bdc/`. A re-run of a closed date range reads from the cache instead of downloading again.
+- Its firewall rejects (403) any search that leaves out a field, so the tool always sends the full form.
 - Formal tenders (*marchés*, award results and *PV* extracts) are not covered yet. They live on the portal's older PRADO pages, which need a browser session to page through.
 
 The rest of this README is the upstream OpenFraud documentation.

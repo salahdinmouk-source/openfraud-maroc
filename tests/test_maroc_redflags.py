@@ -54,3 +54,21 @@ def test_dominant_supplier_and_ranking():
     pairs = rank_pairs(df)
     assert pairs.iloc[0]["attributaire"] == "Omega"
     assert summary(df)["awarded"] == 5
+
+
+def test_yearly_ceiling_by_type_of_work():
+    rows = [
+        ["Y1", "Peinture bloc A", "Commune X", "2026-02-01", 5, "Alpha", 300_000.5, False],
+        ["Y2", "Plomberie", "Commune X", "2026-06-01", 5, "Beta", 250_000.5, False],
+        ["Y3", "Ordinateurs", "Commune X", "2026-06-01", 5, "Beta", 450_000.5, False],
+    ]
+    df = _orders(rows)
+    df["nature_id"] = ["3", "3", "40"]
+    df["nature"] = ["Bâtiments", "Bâtiments", "Informatique"]
+    flagged = flag_orders(df)
+    assert "YEARLY_CEILING_EXCEEDED" in _flags(flagged, "Y1")
+    assert "YEARLY_CEILING_EXCEEDED" in _flags(flagged, "Y2")
+    assert "YEARLY_CEILING_EXCEEDED" not in _flags(flagged, "Y3")
+    from openfraud.procurement.redflags import rank_ceiling
+    over = rank_ceiling(flagged)
+    assert len(over) == 1 and over.iloc[0]["fournisseurs"] == 2

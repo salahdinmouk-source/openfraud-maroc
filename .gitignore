@@ -154,3 +154,4 @@ models/*.json
 # openfraud-maroc data and reports
 data/
 reports/
+*.log

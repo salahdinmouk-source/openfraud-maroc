@@ -14,7 +14,8 @@ often explains a flag.
 
 Input: a DataFrame with the columns produced by
 openfraud.sources.maroc_bdc (acheteur, attributaire, montant_ttc,
-nombre_devis, date_publication, objet, reference, infructueux).
+nombre_devis, date_publication, objet, reference, infructueux, and
+optionally nature_id / nature, the type of work).
 """
 
 from __future__ import annotations
@@ -44,6 +45,9 @@ RULES = {
     for r in [
         Rule("ABOVE_CEILING", "HIGH", 40,
              "A single purchase order above the 500,000 MAD TTC ceiling."),
+        Rule("YEARLY_CEILING_EXCEEDED", "HIGH", 35,
+             "Same buyer, same type of work, same year: purchase orders add up to "
+             "more than 500,000 MAD (needs the type of work, from a by-type fetch)."),
         Rule("SPLIT_SUSPECTED", "HIGH", 35,
              "Same buyer and same supplier: several orders in one year, each under "
              "the ceiling, adding up to more than 500,000 MAD."),
@@ -144,6 +148,15 @@ def flag_orders(df: pd.DataFrame, ceiling: float = BDC_CEILING_MAD) -> pd.DataFr
         keys = pd.MultiIndex.from_frame(d[["acheteur_key", "attributaire_key", "annee"]])
         _flag(d, a & keys.isin(split_keys), "SPLIT_SUSPECTED")
 
+    # Article 91 ceiling: buyer + type of work + year.
+    if "nature_id" in d.columns and d["nature_id"].notna().any():
+        nat = aw[aw["nature_id"].notna()]
+        tot = nat.groupby(["acheteur_key", "nature_id", "annee"])["montant_ttc"].sum()
+        over = tot[tot > ceiling].index
+        if len(over):
+            keys = pd.MultiIndex.from_frame(d[["acheteur_key", "nature_id", "annee"]])
+            _flag(d, a & keys.isin(over), "YEARLY_CEILING_EXCEEDED")
+
     # One supplier taking >= 50% of a buyer's spend.
     by_buyer = aw.groupby("acheteur_key")
     for buyer, g in by_buyer:
@@ -205,6 +218,24 @@ def rank_pairs(flagged: pd.DataFrame) -> pd.DataFrame:
         })
     out = pd.DataFrame(rows)
     return out.sort_values(["score", "total_ttc"], ascending=False).reset_index(drop=True)
+
+
+def rank_ceiling(flagged: pd.DataFrame, ceiling: float = BDC_CEILING_MAD) -> pd.DataFrame:
+    """Buyer + type of work + year totals above the yearly ceiling."""
+    aw = flagged[flagged["attribue"]]
+    if "nature_id" not in aw.columns or aw["nature_id"].isna().all():
+        return pd.DataFrame()
+    g = aw[aw["nature_id"].notna()].groupby(["acheteur_key", "nature_id", "annee"])
+    out = g.agg(acheteur=("acheteur", lambda x: x.mode().iat[0]),
+                nature=("nature", "first"),
+                commandes=("montant_ttc", "size"),
+                fournisseurs=("attributaire_key", "nunique"),
+                total_ttc=("montant_ttc", "sum")).reset_index()
+    out = out[out["total_ttc"] > ceiling]
+    out["depassement_ttc"] = out["total_ttc"] - ceiling
+    cols = ["acheteur", "nature", "annee", "commandes", "fournisseurs", "total_ttc",
+            "depassement_ttc"]
+    return out.sort_values("total_ttc", ascending=False)[cols].reset_index(drop=True)
 
 
 def summary(flagged: pd.DataFrame) -> dict:
