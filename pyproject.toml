@@ -37,6 +37,9 @@ dependencies = [
     "neo4j>=5.0.0",
     "duckdb>=0.9.0",
     "textual>=0.47.0",
+    "requests>=2.31.0",
+    "beautifulsoup4>=4.12.0",
+    "lxml>=5.0.0",
 ]
 
 [project.optional-dependencies]
@@ -63,6 +66,7 @@ all = [
 
 [project.scripts]
 openfraud = "openfraud.tui.app:main"
+openfraud-maroc = "openfraud.cli.maroc:main"
 
 [project.urls]
 Homepage = "https://github.com/Veedubin/openfraud"

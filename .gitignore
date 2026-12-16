@@ -150,3 +150,7 @@ models/*.txt
 models/*.json
 .opencode/node_modules/
 .opencode/plugins/boomerang/
+
+# openfraud-maroc data and reports
+data/
+reports/

@@ -26,9 +26,11 @@ class TestBenfordsLaw:
         assert ssd < 0.05
 
     def test_uniform_distribution_high_ssd(self):
-        amounts = np.random.uniform(1, 100000, size=5000)
+        # Uniform 1..100000 has a near-flat first-digit spread; its SSD from
+        # Benford is about 0.055 (the old 0.1 bar was never reachable).
+        amounts = np.random.default_rng(0).uniform(1, 100000, size=5000)
         ssd = calculate_benford_ssd(amounts)
-        assert ssd > 0.1
+        assert ssd > 0.04
 
     def test_insufficient_data_returns_zero(self):
         amounts = np.array([1.0, 2.0, 3.0])
@@ -80,7 +82,7 @@ class TestPeerDeviation:
     def test_ratio_method(self):
         peers = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
         score = calculate_peer_deviation(10.0, peers, method="ratio")
-        assert score == pytest.approx(2.0)
+        assert score == pytest.approx(10.0 / 3.0)  # value / median of peers
 
     def test_invalid_method_raises(self):
         with pytest.raises(ValueError):

@@ -1,4 +1,47 @@
-# OpenFraud
+# OpenFraud Maroc
+
+> A fork of [Veedubin/openfraud](https://github.com/Veedubin/openfraud) that adds **Moroccan public procurement data** and red-flag checks for it.
+
+## Morocco: purchase orders (bons de commande)
+
+`openfraud-maroc` downloads the published results of purchase orders from the official portal [marchespublics.gov.ma](https://www.marchespublics.gov.ma), run by the Trésorerie Générale du Royaume. Each result gives the buyer, the winning company, the amount (TTC, including tax) and how many quotes were received. The tool then flags the orders and buyer/supplier pairs that deserve a closer look.
+
+```bash
+pip install -e .
+openfraud-maroc run --pages 40            # fetch 40 pages (50 results each), then analyse
+openfraud-maroc fetch --since 2026-01-01 --pages 0   # every result published since 1 Jan
+openfraud-maroc analyze data/maroc_bdc.parquet --report reports/maroc
+```
+
+The report lands in `reports/maroc/`: `report.md` (summary and top pairs), `flagged_orders.csv` (each flagged order with its portal link) and `buyer_supplier_pairs.csv`.
+
+### What gets flagged
+
+The rules follow Décret n° 2-22-431 of 8 March 2023. Article 91 allows purchase orders up to **500,000 MAD TTC per budget year, per type of work or supply, per authorising officer**. Anything larger needs a formal tender.
+
+| Flag | Level | Meaning |
+|---|---|---|
+| `ABOVE_CEILING` | High | One order above 500,000 MAD TTC |
+| `SPLIT_SUSPECTED` | High | Same buyer and supplier, several orders in one year, each under the ceiling, together over it |
+| `DOMINANT_SUPPLIER` | Medium | One supplier gets at least half of a buyer's purchase-order spending (5+ orders) |
+| `NEAR_CEILING` | Medium | Order between 450,000 and 500,000 MAD |
+| `SINGLE_QUOTE` | Medium | Only one quote received |
+| `REPEAT_WINNER_SAME_OBJECT` | Medium | Near-identical orders to the same supplier within 60 days |
+| `BENFORD_DEVIATION` | Low | A buyer's amounts (50+ orders) stray from Benford's law |
+| `ROUND_AMOUNT` | Low | Total TTC is a round multiple of 10,000 MAD |
+
+**A red flag is a reason to look closer, never proof of fraud.** Published results leave out the context (urgency, a sole supplier, a framework agreement) that often explains a flag. The portal does not label each order's *type of work*, so `SPLIT_SUSPECTED` groups by buyer + supplier + year. Treat it as a lead to check.
+
+### Notes on the portal
+
+- It is open **07:30 to midnight, Morocco time**. Outside those hours it answers 503 and the tool stops with a clear message.
+- The fetcher waits 2 seconds between pages (`--delay`) and caches every page in `data/raw/maroc_bdc/`, so a re-run only downloads what is new.
+- Formal tenders (*marchés*, award results and *PV* extracts) are not covered yet. They live on the portal's older PRADO pages, which need a browser session to page through.
+
+The rest of this README is the upstream OpenFraud documentation.
+
+---
+
 
 > A production-ready, multi-agent fraud detection framework combining forensic mathematics, machine learning, and graph analysis.
 
